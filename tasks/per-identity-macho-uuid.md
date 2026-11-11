@@ -1,6 +1,6 @@
 # Per-identity Mach-O UUID for each launcher
 
-Status: implemented and committed 2026-11-11 (unreleased; release/tag waits for Moritz). HAV re-wrap commands handed to hav-assistant. Dispatched from hav-assistant (session 563e9fee), Moritz approved ("tcc-venv-fix: yes").
+Status: released 2026-11-11 as v0.2.4 (Moritz: "Release v0.2.4"; GitHub release + PyPI, uv tool upgraded). Open only until hav-assistant confirms the re-wrap. HAV re-wrap commands handed to hav-assistant. Dispatched from hav-assistant (session 563e9fee), Moritz approved ("tcc-venv-fix: yes").
 
 ## Problem (measured 2026-11-11)
 
