@@ -165,9 +165,9 @@ costs `uvx`/`uv` startup per launch — use the direct-binary path when latency 
 | Command | What it does |
 | --- | --- |
 | `tcc-venv wrap [venv ...]` | Install/refresh the launcher (idempotent). Defaults to `./.venv`. Accepts multiple venvs. |
-| `tcc-venv wrap --rebuild`  | Force a fresh build + sign (new cdhash — you'll need to re-grant FDA). |
+| `tcc-venv wrap --rebuild`  | Force a fresh build + sign (new cdhash — you'll need to re-grant FDA). Also moves a launcher signed before per-identity UUIDs onto its own `LC_UUID`. |
 | `tcc-venv run [--cd-to-project] [--venv DIR] CMD…` | Wrap-on-demand, then run `CMD` under the stable identity (e.g. `uv run …`). |
-| `tcc-venv status [venv]`   | Show the installed shim, target, cdhash, and expected identifier. |
+| `tcc-venv status [venv]`   | Show the installed shim, target, cdhash, expected identifier, and whether the `LC_UUID` is per-identity. |
 
 Both commands accept `--identifier-prefix PREFIX` (default `local.tcc-venv`).
 
@@ -179,8 +179,12 @@ never share a grant.
 ## How it works (short version)
 
 1. Compile `trampoline.c` once per architecture (cached, unsigned).
-2. Copy it to `<venv>/bin/python-tcc-<project>` and ad-hoc codesign it with a stable
-   `--identifier`.
+2. Copy it to `<venv>/bin/python-tcc-<project>`, replace the Mach-O `LC_UUID` with
+   one derived from the identifier (UUIDv5), and ad-hoc codesign it with a stable
+   `--identifier`. The per-identity UUID matters because macOS Local Network privacy
+   caches `LC_UUID` → signing identifier and keeps the first identifier it saw; with
+   one shared build UUID a moved or renamed project stayed attributed to its old
+   identity and Allow never took.
 3. Cache the **signed bytes** by `identifier` + source tag; on re-wrap, copy them back
    so the cdhash is byte-identical regardless of codesign version drift. (Upgrading
    `tcc-venv` to a changed trampoline changes the tag → new cdhash → re-grant once.)
@@ -204,6 +208,24 @@ and exits instead of lingering orphaned under launchd. On non-macOS it's a plain
 See [`AGENTS.md`](AGENTS.md) for the full design and invariants.
 
 ## Changelog
+
+### Unreleased
+
+Each launcher gets its own Mach-O `LC_UUID`, derived deterministically from its
+signing identifier and patched in before codesigning. Previously every launcher signed
+from one build shared the linker's UUID, and macOS Local Network privacy, which caches
+`LC_UUID` → signing identifier and keeps the first one it saw, attributed a moved
+project's launcher to its old identity: the Local Network grant never matched and
+connections to the LAN failed with `No route to host`. As a side effect a cold-cache
+rebuild of the same identity now reproduces identical bytes (the linker used to hash
+the random staging filename into the build). `status` and `wrap` print the UUID and
+flag a shared one.
+
+**No forced re-grant.** `trampoline.c` is unchanged, so existing signed-cache entries
+keep being restored byte for byte, including their old shared UUID. Only a cache miss
+(a new project, a new path) or an explicit `tcc-venv wrap --rebuild <venv>` produces
+the per-identity UUID; `--rebuild` changes that one launcher's cdhash, so re-grant it
+once.
 
 ### 0.2.3
 

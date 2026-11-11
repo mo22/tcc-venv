@@ -25,6 +25,7 @@ src/tcc_venv/
   __init__.py
 tests/
   test_concurrency.py  # concurrent-wrap regressions (macOS only, stdlib unittest)
+  test_identity_uuid.py  # per-identity LC_UUID + legacy-cache restore (macOS only)
 pyproject.toml    # hatchling; force-includes trampoline.c into the wheel.
 ```
 
@@ -38,7 +39,8 @@ pyproject.toml    # hatchling; force-includes trampoline.c into the wheel.
    `<prefix>` defaults to `local.tcc-venv` and is overridable via
    `--identifier-prefix` / `$TCC_VENV_IDENTIFIER_PREFIX`.
 3. Compile `trampoline.c` once per arch → cached unsigned binary.
-4. Install it as `<venv>/bin/python-tcc-<name>`, ad-hoc codesign with
+4. Install it as `<venv>/bin/python-tcc-<name>`, replace its Mach-O `LC_UUID` with
+   `uuid5(LC_UUID_NAMESPACE, identifier + cputype)`, ad-hoc codesign with
    `--identifier <identifier>`, and cache the **signed bytes** keyed by identifier.
 5. Symlink `<venv>/bin/python-tcc -> python-tcc-<name>` (the uniform name used in
    shebangs / process control).
@@ -135,6 +137,17 @@ the C file still compiles to a plain `execv`).
   before doing any writes at all. Note `_build_unsigned`'s staging path lives in the
   **machine-wide** cache, so the peer racing you there is an unrelated project — a
   same-venv test cannot see that one.
+
+- **One LC_UUID per identity.** macOS Local Network privacy (NetworkExtension) caches
+  `LC_UUID` → signing identifier in `/Library/Preferences/com.apple.networkextension.uuidcache.plist`
+  and keeps the first identifier it saw. With one shared build UUID, hav-assistant's
+  launcher kept being attributed to its pre-move identifier and Allow never matched
+  (2026-11-11). So a fresh sign patches in a UUID derived from the identifier; a
+  restore copies cached signed bytes verbatim. Entries signed before this change keep
+  their shared UUID until `wrap --rebuild` (deliberate: no forced re-grant). The UUID
+  must stay a pure function of the identifier — never mix in the source tag, a time
+  or a path, or a cold rebuild stops reproducing the same bytes.
+  `LC_UUID_NAMESPACE` is frozen for the same reason.
 
 ## Status / caveats
 

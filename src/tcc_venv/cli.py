@@ -18,10 +18,12 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -43,6 +45,10 @@ CHDIR_ENV = "TCC_VENV_CHDIR"  # cwd for the child (1 = project root, or a path)
 # Overlapping invocations are normal (several launchd daemons sharing a venv all
 # start in the same second at boot), so an install that loses a race retries.
 INSTALL_ATTEMPTS = 4
+
+# Namespace for the per-identity Mach-O LC_UUID (uuid5 of a fixed name, frozen
+# here). Changing it changes every freshly signed launcher's cdhash — don't.
+LC_UUID_NAMESPACE = uuid.UUID("269ff3a0-fc7c-55ff-99e9-3b50e8dd0d59")
 
 
 # --------------------------------------------------------------------------- #
@@ -184,6 +190,97 @@ def _build_unsigned() -> Path:
     return out
 
 
+# --------------------------------------------------------------------------- #
+# per-identity Mach-O LC_UUID
+# --------------------------------------------------------------------------- #
+#
+# The linker stamps one LC_UUID per build, so originally every launcher signed
+# from the same cached build shared it. macOS Local Network privacy
+# (NetworkExtension) caches LC_UUID -> signing identifier and keeps the FIRST
+# identifier it saw: after a project moved (new path hash -> new identifier) its
+# launcher was still looked up as the old identifier, and Allow never matched
+# (hav-assistant, 2026-11-11). So each identity now gets its own LC_UUID, derived
+# from the identifier and patched in before codesigning. Signed-cache entries that
+# predate this are restored unchanged (no forced re-grant); a cache miss or
+# `wrap --rebuild` produces the per-identity UUID.
+
+_MH_MAGIC = 0xFEEDFACE
+_MH_MAGIC_64 = 0xFEEDFACF
+_FAT_MAGIC = 0xCAFEBABE
+_FAT_MAGIC_64 = 0xCAFEBABF
+_LC_UUID = 0x1B
+
+
+def _thin_uuid_offset(data: bytes | bytearray, base: int) -> tuple[int, int]:
+    """(file offset of the 16 LC_UUID bytes, cputype) for the thin little-endian
+    Mach-O image starting at `base`."""
+    (magic,) = struct.unpack_from("<I", data, base)
+    if magic not in (_MH_MAGIC, _MH_MAGIC_64):
+        raise ValueError(f"not a little-endian Mach-O image at offset {base}")
+    cputype, _, _, ncmds, _ = struct.unpack_from("<iiIII", data, base + 4)
+    off = base + (32 if magic == _MH_MAGIC_64 else 28)
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from("<II", data, off)
+        if cmd == _LC_UUID:
+            return off + 8, cputype
+        if cmdsize < 8:
+            raise ValueError("corrupt Mach-O load command")
+        off += cmdsize
+    raise ValueError("Mach-O image has no LC_UUID")
+
+
+def _uuid_offsets(data: bytes | bytearray) -> list[tuple[int, int]]:
+    """Every (LC_UUID offset, cputype) in a thin or fat Mach-O."""
+    (magic_be,) = struct.unpack_from(">I", data, 0)
+    if magic_be in (_FAT_MAGIC, _FAT_MAGIC_64):
+        (nfat,) = struct.unpack_from(">I", data, 4)
+        slices = []
+        pos = 8
+        for _ in range(nfat):
+            if magic_be == _FAT_MAGIC_64:
+                _, _, offset, _, _, _ = struct.unpack_from(">iiQQII", data, pos)
+                pos += 32
+            else:
+                _, _, offset, _, _ = struct.unpack_from(">iiIII", data, pos)
+                pos += 20
+            slices.append(_thin_uuid_offset(data, offset))
+        return slices
+    return [_thin_uuid_offset(data, 0)]
+
+
+def _identity_uuid(identifier: str, cputype: int) -> uuid.UUID:
+    """Deterministic per-identity LC_UUID. Includes the CPU type so the slices of a
+    universal binary stay distinct, as the linker's own UUIDs are."""
+    return uuid.uuid5(LC_UUID_NAMESPACE, f"{identifier}\0{cputype}")
+
+
+def _with_identity_uuid(data: bytes, identifier: str) -> bytes:
+    """`data` with every LC_UUID replaced by the identity's own. Invalidates any
+    existing signature (the arm64 linker ad-hoc signs), so codesign must follow."""
+    out = bytearray(data)
+    for off, cputype in _uuid_offsets(out):
+        out[off : off + 16] = _identity_uuid(identifier, cputype).bytes
+    return bytes(out)
+
+
+def _uuid_report(path: Path, identifier: str) -> str:
+    """The binary's LC_UUID(s), flagged per-identity or shared-build."""
+    try:
+        data = path.read_bytes()
+        offsets = _uuid_offsets(data)
+    except (OSError, ValueError, struct.error) as e:
+        return f"? ({e})"
+    actual = [uuid.UUID(bytes=data[o : o + 16]) for o, _ in offsets]
+    expected = [_identity_uuid(identifier, c) for _, c in offsets]
+    shown = ", ".join(str(u).upper() for u in actual)
+    if actual == expected:
+        return f"{shown} (per-identity)"
+    return (
+        f"{shown} (shared build UUID — macOS Local Network may attribute it to "
+        "another identity; `wrap --rebuild` fixes it, then re-grant once)"
+    )
+
+
 def _codesign_show(path: Path) -> dict[str, str]:
     # check=False: an unsigned/absent binary is a normal answer here, not an error.
     res = subprocess.run(
@@ -233,7 +330,15 @@ def _atomic_install(
     retryable by the caller, because under concurrency both are usually
     transient."""
     with _staged(installed) as tmp:
-        shutil.copyfile(source, tmp)
+        if sign:
+            # A fresh signature gets the identity's own LC_UUID; a restore copies
+            # the cached signed bytes verbatim (whatever UUID they carry).
+            try:
+                tmp.write_bytes(_with_identity_uuid(source.read_bytes(), identifier))
+            except (ValueError, struct.error) as e:
+                _die(f"cannot set the per-identity LC_UUID in {source}: {e}")
+        else:
+            shutil.copyfile(source, tmp)
         tmp.chmod(0o755)
         if sign:
             # Capture codesign's chatter (e.g. "replacing existing signature",
@@ -381,6 +486,7 @@ def cmd_wrap(args: argparse.Namespace) -> None:
         print(f"  shim:       {shim} -> {installed.name}")
         print(f"  identifier: {identifier}")
         print(f"  cdhash:     {_cdhash(installed)}")
+        print(f"  uuid:       {_uuid_report(installed, identifier)}")
         print("  run your app through this stable binary (not uv/uvx), e.g.:")
         print(f"    {installed} your_app.py")
         print(f"    {installed} -m your_module")
@@ -416,6 +522,7 @@ def cmd_status(args: argparse.Namespace) -> None:
         print(f"  cdhash: {info.get('CDHash', '?')}")
         print(f"  expect: {identifier}")
         print(f"  actual: {actual}")
+        print(f"  uuid:   {_uuid_report(real, identifier)}")
         ok = _verify(real, identifier)
         print(f"  verify: {'ok' if ok else 'MISMATCH (re-run `tcc-venv wrap`)'}")
 
