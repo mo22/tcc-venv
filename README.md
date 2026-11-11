@@ -209,7 +209,7 @@ See [`AGENTS.md`](AGENTS.md) for the full design and invariants.
 
 ## Changelog
 
-### Unreleased
+### 0.2.4
 
 Each launcher gets its own Mach-O `LC_UUID`, derived deterministically from its
 signing identifier and patched in before codesigning. Previously every launcher signed
