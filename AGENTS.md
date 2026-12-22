@@ -183,3 +183,14 @@ Open release work is tracked in `tasks/release-public.md`.
   place still passes. Measured on the v0.2.2 suite: fixed tmp name + retry = 1
   failure, fixed tmp name + `INSTALL_ATTEMPTS = 1` = 3 failures, unique tmp name +
   `INSTALL_ATTEMPTS = 1` = green (i.e. unique staging is the load-bearing fix).
+- Concurrency tests need a two-different-venvs case: the unsigned build cache
+  `~/.cache/tcc-venv/unsigned/` is machine-wide, so the racing peer is another project
+  (the most frequent cold-cache failure site in v0.2.1). Any `trampoline.c` change busts
+  that cache for every RunAtLoad service at once.
+- `<venv>/bin/python-tcc` is replaced by symlink-to-tmp + `os.replace`, never
+  unlink-then-symlink (1983 ENOENT windows measured with 4 writers, v0.2.2).
+- A fast path hides the path under it: `_install_is_current` made the warm-cache
+  concurrency test decorative; the restore path needs its own "delete the binary first"
+  test (the post-`uv sync` shape). Check this whenever a fast path is added.
+- Compiler: absolute `/usr/bin/cc` (SDK-aware driver shim); `xcrun --find cc` returns the
+  bare toolchain clang without the SDK sysroot and fails on `<errno.h>`.
