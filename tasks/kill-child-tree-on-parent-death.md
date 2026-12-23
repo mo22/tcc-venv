@@ -1,6 +1,17 @@
 # Task: kill the child process tree when the trampoline's parent dies
 
-Status: **DONE — released as v0.2.3** (2026-09-24). Fix committed (`122fa6d`), version
+Status: **released as v0.2.3, launchd probe still open** (checked 2026-12-23).
+
+**Left to do:** run the probe from "Reproduction" under a real launchd job with the
+released build (definition of done, item 1). It has only been run without launchd: a
+throwaway parent was SIGKILLed instead. Close this file once the probe leaves no
+`orphanprobe` process, or once the maintainer accepts the evidence without launchd.
+
+Checked 2026-12-23: `trampoline.c` in the 0.2.3 and 0.2.4 wheels on PyPI is
+byte-identical to the one in this repo, and `tests/test_parent_death.py` passes on it.
+Launchers wrapped before 0.2.3 keep the old behaviour until their next `wrap`.
+
+Release (2026-09-24): fix committed (`122fa6d`), version
 bump (`af8c180`), GitHub release `v0.2.3` → PyPI publish workflow green (run
 36046552309), `tcc-venv 0.2.3` live on PyPI, persistent `uv tool` upgraded to 0.2.3.
 
@@ -10,8 +21,7 @@ new trampoline on its **next restart**, get a new cdhash, and need Full Disk Acc
 Automation re-granted once in System Settings. Running daemons are unaffected until
 they restart. The uvx cache was NOT force-cleaned, so consumers roll over naturally
 rather than all at once; exact pins (`==0.2.1`) stay on the old trampoline, and venvs
-wrapped by hand re-grant on their next `wrap`. Optional final
-sign-off: re-run the launchd probe below against the released build.
+wrapped by hand re-grant on their next `wrap`.
 
 ## Goal
 
@@ -179,5 +189,6 @@ for every wrapped venv** once the new version is installed — named in the v0.2
 release notes and README changelog. Shipped: version bump 0.2.2 → 0.2.3, GitHub
 release `v0.2.3` (triggered `.github/workflows/publish.yml`, run 36046552309 green),
 `tcc-venv 0.2.3` on PyPI (wheel + sdist), persistent `uv tool` upgraded to 0.2.3. The
-launchd probe in §Reproduction was verified against a locally-built trampoline, not
-yet re-run against the released PyPI build — that remains the optional final sign-off.
+launchd probe in §Reproduction was not run with the new trampoline, neither the local
+nor the released build (corrected 2026-12-23; this used to claim a local run). See
+"Left to do" at the top.
