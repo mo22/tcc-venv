@@ -1,6 +1,6 @@
 # Task: make tcc-venv release-ready (GitHub + PyPI)
 
-Status: **open** — created 2026-06-05. Tool is built and working locally on alphagit-track;
+Status: **open** — created 2026-06-05. Tool is built and working locally;
 this task tracks the work to publish it publicly.
 
 ## Goal
@@ -10,22 +10,22 @@ Automation grants survive uv/python upgrades and show a per-project name in the
 permission dialog.
 
 ## Current state (what already exists)
-- Package at `~/workspace/tcc-venv` (`tcc-venv` CLI, `tcc_venv` package).
+- Package in this repo (`tcc-venv` CLI, `tcc_venv` package).
 - `tcc-venv wrap <venv>` installs `<venv>/bin/python-tcc-<project>` (signed trampoline) +
   `<venv>/bin/python-tcc` symlink (→ that on macOS, → `python` on non-macOS).
 - Verified locally: correct venv prefix via the shim, deterministic cdhash across
   re-wrap, `$VIRTUAL_ENV` mismatch refused, signal forwarding + exit-code propagation,
   wipe-then-rewrap restores identical identity (uv-sync-proof).
 - Codex review fixes already applied: self-locate only (no `$VIRTUAL_ENV` preference),
-  collision-resistant identifier `ai.mxs.tcc.<project>.<hash8-of-venv-realpath>`,
+  collision-resistant identifier `<prefix>.<project>.<hash8-of-venv-realpath>`,
   signed-bytes cache copy-back, absolute invocation (no relative shebang for control).
 
 ## Blocking before any public release (verify, don't assume)
-1. **[VERIFIED 2026-06-05 on mac-mcp]** Automation/EventKit inheritance works on real
-   macOS. Under launchd (ppid 1, no terminal ancestor), `python-tcc-mac-mcp` reads
+1. **[VERIFIED 2026-06-05 on a launchd daemon]** Automation/EventKit inheritance works on real
+   macOS. Under launchd (ppid 1, no terminal ancestor), `python-tcc-<project>` reads
    GoogleDrive (kTCCServiceFileProviderDomain) AND Reminders (kTCCServiceReminders).
    TCC.db records BOTH grants against the binary path
-   `.../.venv/bin/python-tcc-mac-mcp` = ALLOW — so EventKit attributes to the
+   `.../.venv/bin/python-tcc-<project>` = ALLOW — so EventKit attributes to the
    responsible signed parent, not the python child. (Calendar/Mail same class; will
    prompt on first use.) Tested macOS: Darwin 25.5.0.
 2. **[VERIFIED 2026-06-05]** Display identity = the per-project binary. TCC.db stores
@@ -40,7 +40,7 @@ permission dialog.
 ## Release checklist
 ### a) GitHub
 - [ ] Create public repo `mo22/tcc-venv` (decide org/user). `gh repo create`.
-- [ ] Mirror from alphagit (`git@alpha.mxs.de:mmoeller/tcc-venv.git`) → add GitHub remote.
+- [ ] Mirror from the internal git remote → add GitHub remote.
 - [ ] CI: GitHub Actions on macOS runner — build the trampoline, run the behavioral
       tests (venv prefix, determinism, `$VIRTUAL_ENV` guard, signals, exit codes).
 - [ ] Standard audit stack per global setup (osv-scanner, gitleaks) — light, few deps.
@@ -58,10 +58,10 @@ permission dialog.
 
 ### c) Parameterize the branding
 - [x] Make the identifier prefix configurable (flag / env / config) instead of the
-      hardcoded `ai.mxs.tcc.`. Done 2026-06-05: `--identifier-prefix` flag +
+      hardcoded one. Done 2026-06-05: `--identifier-prefix` flag +
       `$TCC_VENV_IDENTIFIER_PREFIX`, default `local.tcc-venv`.
 - [ ] Make the shim/binary name prefix (`python-tcc`) overridable if needed.
-- [x] Strip any other mxs-specific assumptions (identifier prefix was the only one).
+- [x] Strip any other author-specific assumptions (identifier prefix was the only one).
 
 ### d) Docs & framing
 - [ ] README: the problem (uv/python upgrade kills TCC grants), the mechanism, install,
@@ -78,6 +78,6 @@ permission dialog.
 - [ ] A `uv sync` convenience wrapper or git hook that re-runs `wrap`.
 
 ## Validation strategy
-Use the personal fleet as the real-world shakeout before publishing: mac-mcp,
-fileindex-mcp, webshell (agent-mcp). Keep it on alphagit until items 1–3 above are
+Use the author's own daemons as the real-world shakeout before publishing. Keep it
+on the internal remote until items 1–3 above are
 confirmed on the macOS versions in use.

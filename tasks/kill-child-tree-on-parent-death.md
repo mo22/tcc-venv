@@ -1,18 +1,16 @@
 # Task: kill the child process tree when the trampoline's parent dies
 
-Status: **DONE — released as v0.2.3** (2026-09-24, dispatched from agent-setup session
-dc961425; release authorized by Moritz same day). Fix committed (`122fa6d`), version
+Status: **DONE — released as v0.2.3** (2026-09-24). Fix committed (`122fa6d`), version
 bump (`af8c180`), GitHub release `v0.2.3` → PyPI publish workflow green (run
 36046552309), `tcc-venv 0.2.3` live on PyPI, persistent `uv tool` upgraded to 0.2.3.
 
-**Fleet rollout / FDA re-grant (the one-time cost):** publishing 0.2.3 arms the
+**Rollout / FDA re-grant (the one-time cost):** publishing 0.2.3 arms the
 re-grant — every consumer that resolves `tcc-venv` unpinned or `>=` will move to the
 new trampoline on its **next restart**, get a new cdhash, and need Full Disk Access /
 Automation re-granted once in System Settings. Running daemons are unaffected until
-they restart. The uvx cache was NOT force-cleaned, so the fleet rolls over naturally
-rather than all at once. At the time of release the live consumers were: fileindex-mcp
-(unpinned → will move), webshell (`>=0.2.0` → will move), mac-mcp (`==0.2.1` → pinned,
-stays), plus whatsapp-mcp / winmgr venvs (re-grant on next `wrap`). Optional final
+they restart. The uvx cache was NOT force-cleaned, so consumers roll over naturally
+rather than all at once; exact pins (`==0.2.1`) stay on the old trampoline, and venvs
+wrapped by hand re-grant on their next `wrap`. Optional final
 sign-off: re-run the launchd probe below against the released build.
 
 ## Goal
@@ -23,39 +21,39 @@ reparented to launchd (PPID 1) with the payload still running.
 
 ## Why (incident, 2026-09-24)
 
-The fileindex-mcp `watch` daemon runs under control/launchd as
-`/bin/sh -c "uvx tcc-venv run --cd-to-project uv run --frozen fileindex watch …"`.
+A file-watching daemon runs under launchd as
+`/bin/sh -c "uvx tcc-venv run --cd-to-project uv run --frozen <app> watch …"`.
 A stop left the whole chain below `uvx` running as orphans for days. The orphan held
-fileindex's instance lock, so every launchd restart exited with "Lock held by another
+the app's instance lock, so every launchd restart exited with "Lock held by another
 process", and the stale process grew to a 103 GB footprint.
 
 Live process tree of that job (PGID column shows the problem):
 
 ```
   PID  PPID  PGID  COMMAND
-34374     1 34374  uv tool uvx tcc-venv run --cd-to-project uv run --frozen fileindex watch …   <- launchd job main pid
-34383 34374 34374  .venv/bin/python-tcc-fileindex-mcp /opt/homebrew/bin/uv run …              <- trampoline (bootstrap layer)
-34407 34383 34407  .venv/bin/python-tcc-fileindex-mcp /opt/homebrew/bin/uv run …              <- trampoline (disclaimed layer), NEW group
-34409 34407 34409  uv run --frozen fileindex watch …                                           <- NEW group (trampoline.c:224-226)
-34413 34409 34409  Python … fileindex watch
+34374     1 34374  uv tool uvx tcc-venv run --cd-to-project uv run --frozen <app> watch …   <- launchd job main pid
+34383 34374 34374  .venv/bin/python-tcc-<project> /opt/homebrew/bin/uv run …              <- trampoline (bootstrap layer)
+34407 34383 34407  .venv/bin/python-tcc-<project> /opt/homebrew/bin/uv run …              <- trampoline (disclaimed layer), NEW group
+34409 34407 34409  uv run --frozen <app> watch …                                           <- NEW group (trampoline.c:224-226)
+34413 34409 34409  Python … <app> watch
 ```
 
 ### Measured mechanism
 
-1. launchd's stop (`launchctl bootout`, `control stop/restart`) sends SIGTERM to the
+1. launchd's stop (`launchctl bootout`, a process manager's stop/restart) sends SIGTERM to the
    job's main pid (`uvx`). `uvx` forwards it, and the trampolines forward it via
    `forward_signal` — that path works (verified: plain SIGTERM to `uvx` shuts the
    whole chain down cleanly).
-2. If the payload has not exited within the job's `ExitTimeOut` (5 s for control
-   jobs), launchd **SIGKILLs only the main pid** (`uvx`). It does NOT kill the process
+2. If the payload has not exited within the job's `ExitTimeOut` (5 s for this
+   job), launchd **SIGKILLs only the main pid** (`uvx`). It does NOT kill the process
    group. The trampoline (still in uvx's group) survives, is reparented to PID 1, and
    keeps everything below it alive.
 3. SIGKILL cannot be forwarded, and nothing in the trampoline notices that its parent
    died. Each trampoline layer also spawns its child with `POSIX_SPAWN_SETPGROUP` /
    pgroup 0, so even a group kill from above would only reach one layer.
 
-The trigger on the fileindex side (SIGTERM ignored until the current sync pass ended)
-is fixed in fileindex-mcp `f6cb54f`. This task is the generic safety net: any
+The trigger on the app side (SIGTERM ignored until the current sync pass ended)
+is fixed there. This task is the generic safety net: any
 tcc-venv daemon that is slow to exit, or whose launcher crashes, currently leaks its
 tree.
 
@@ -109,8 +107,8 @@ than the installed `uvx tcc-venv`, which is the released tool version.
   re-grant** once the new version is installed. Batch the change so this happens
   once, and name the re-grant in the release notes.
 - Releasing, tagging, publishing or upgrading the installed `uv tool` (`tcc-venv`
-  is used unpinned through `uvx` by fileindex-mcp's `control.yaml` and `run-mcp.py`)
-  needs direct confirmation from Moritz. Stop before that step and report.
+  is used unpinned through `uvx` by some consumers)
+  needs direct confirmation from the maintainer. Stop before that step and report.
 
 ## Verification (definition of done)
 
@@ -124,7 +122,7 @@ than the installed `uvx tcc-venv`, which is the released tool version.
    parent death if it can run without launchd (e.g. spawn trampoline under a
    throwaway parent, SIGKILL the parent, assert the grandchild is gone).
 
-## Implementation (2026-09-24, session 019JyTQi)
+## Implementation (2026-09-24)
 
 `trampoline.c`: `spawn_and_supervise` now waits on a kqueue watching **both** the
 child (`EVFILT_PROC`/`NOTE_EXIT`) and the parent pid, with a `getppid()` re-check +
@@ -174,7 +172,7 @@ ignores SIGTERM. All on a scratch venv wrapped with the locally-built trampoline
    `trampoline.c` for `git show HEAD:` and re-running. Trampoline stays warning-clean
    under `-Wall -Wextra -O2`.
 
-### Release (done 2026-09-24, authorized by Moritz)
+### Release (done 2026-09-24)
 
 Changing `trampoline.c` busts `_source_tag()` ⇒ new cdhash ⇒ **one-time FDA re-grant
 for every wrapped venv** once the new version is installed — named in the v0.2.3

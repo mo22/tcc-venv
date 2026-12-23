@@ -30,6 +30,11 @@ tcc-venv = "tcc_venv.cli:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# Allowlist: hatchling otherwise packs every file that is not gitignored, including
+# tasks/ and agent files (tests/test_public_content.py).
+[tool.hatch.build.targets.sdist]
+include = ["/src/tcc_venv", "/tests", "/README.md", "/LICENSE"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/tcc_venv"]
 

@@ -10,7 +10,7 @@ responsibility — a GUI app, a terminal — leaves us inheriting the launcher's
 root instead of our own, so the stable signed identity is moot. This was unverified and
 likely broken for the non-launchd case.
 
-Codex review (session 019e9867, 2026-06-05) corrected the load-bearing assumption:
+Codex review (2026-06-05) corrected the load-bearing assumption:
 
 - macOS responsibility is process state (`struct proc.p_responsible_pid`). At
   `posix_spawn`, XNU **copies the parent's already-resolved responsible PID into the
@@ -80,7 +80,7 @@ launcher (GUI app / terminal / launchd) → A (trampoline, inherited launcher's 
 2. Confirm disclaim needs **no special entitlement** for an ad-hoc-signed binary (LLDB
    precedent says fine; verify on target macOS).
 3. Re-test the interactive terminal path through the two-level `A → B → python`.
-4. Real-fleet shakeout per `tasks/release-public.md` validation strategy.
+4. Shakeout with real daemons per `tasks/release-public.md` validation strategy.
 
 ## Follow-on (separate)
 

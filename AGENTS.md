@@ -26,6 +26,7 @@ src/tcc_venv/
 tests/
   test_concurrency.py  # concurrent-wrap regressions (macOS only, stdlib unittest)
   test_identity_uuid.py  # per-identity LC_UUID + legacy-cache restore (macOS only)
+  test_public_content.py  # no internal details in tracked files; sdist allowlist
 pyproject.toml    # hatchling; force-includes trampoline.c into the wheel.
 ```
 
@@ -140,8 +141,8 @@ the C file still compiles to a plain `execv`).
 
 - **One LC_UUID per identity.** macOS Local Network privacy (NetworkExtension) caches
   `LC_UUID` → signing identifier in `/Library/Preferences/com.apple.networkextension.uuidcache.plist`
-  and keeps the first identifier it saw. With one shared build UUID, hav-assistant's
-  launcher kept being attributed to its pre-move identifier and Allow never matched
+  and keeps the first identifier it saw. With one shared build UUID, a moved
+  project's launcher kept being attributed to its pre-move identifier and Allow never matched
   (2026-11-11). So a fresh sign patches in a UUID derived from the identifier; a
   restore copies cached signed bytes verbatim. Entries signed before this change keep
   their shared UUID until `wrap --rebuild` (deliberate: no forced re-grant). The UUID
@@ -172,6 +173,11 @@ Open release work is tracked in `tasks/release-public.md`.
 
 ## Conventions
 
+- **The repo is public.** No internal detail in tracked files, `tasks/` included: LAN
+  addresses, devices, home paths, internal remotes, session ids, names of private
+  projects. Purely internal notes go to the local task store. The sdist
+  is an allowlist in `pyproject.toml`. `tests/test_public_content.py` checks the generic
+  patterns and the sdist; it cannot know private project or device names.
 - Format Python with `uvx ruff format` / `uvx ruff check --fix`.
 - No runtime deps (stdlib only). Keep it that way — this is a tiny tool. The tests
   are stdlib `unittest` for the same reason: `python -m unittest discover -s tests`,

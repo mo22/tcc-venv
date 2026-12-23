@@ -199,7 +199,7 @@ def _build_unsigned() -> Path:
 # (NetworkExtension) caches LC_UUID -> signing identifier and keeps the FIRST
 # identifier it saw: after a project moved (new path hash -> new identifier) its
 # launcher was still looked up as the old identifier, and Allow never matched
-# (hav-assistant, 2026-11-11). So each identity now gets its own LC_UUID, derived
+# (measured 2026-11-11). So each identity now gets its own LC_UUID, derived
 # from the identifier and patched in before codesigning. Signed-cache entries that
 # predate this are restored unchanged (no forced re-grant); a cache miss or
 # `wrap --rebuild` produces the per-identity UUID.

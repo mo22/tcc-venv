@@ -4,7 +4,7 @@ Every launcher used to be signed from one cached build, so all of them shared th
 linker's LC_UUID. macOS Local Network privacy caches LC_UUID -> signing identifier
 and keeps the first identifier it saw, so a project that moved (new path hash ->
 new identifier) was still looked up under its old identity and Allow never took
-(hav-assistant, 2026-11-11). Each identity now gets its own deterministic LC_UUID,
+(measured 2026-11-11). Each identity now gets its own deterministic LC_UUID,
 patched in before signing.
 
 Also pinned here: signed-cache entries written before the change are restored
